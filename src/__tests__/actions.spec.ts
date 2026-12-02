@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CompanionOptionValues, SomeCompanionActionInputField } from '@companion-module/base'
-import { ActionId, GENERATOR_LEVEL_MAX, GENERATOR_LEVEL_MIN } from '../actions.js'
+import { ActionId, adjustedGeneratorLevel, GENERATOR_LEVEL_MAX, GENERATOR_LEVEL_MIN } from '../actions.js'
 import type { SmaartRequest } from '../requests.js'
 import { actionDefinitions, fakeInstance, runAction } from './fixtures.js'
 
@@ -95,7 +95,10 @@ describe('requests', () => {
 	})
 
 	it('covers every action', () => {
-		expect(new Set(REQUESTS.map(([actionId]) => actionId))).toEqual(new Set(Object.values(ActionId)))
+		// These read the generator from Smaart first, so they are covered below and in main.spec
+		const reading: ActionId[] = [ActionId.AdjustGeneratorLevel, ActionId.ToggleGenerator]
+		const sending = Object.values(ActionId).filter((id) => !reading.includes(id))
+		expect(new Set(REQUESTS.map(([actionId]) => actionId))).toEqual(new Set(sending))
 	})
 
 	it("passes the action's signal on, so a request the user no longer wants is dropped", async () => {
@@ -103,6 +106,34 @@ describe('requests', () => {
 		const { signal } = new AbortController()
 		await runAction(actionDefinitions(fake), ActionId.HideTrace, {}, signal)
 		expect(fake.send.mock.calls[0][1]).toBe(signal)
+	})
+})
+
+it('passes the toggle on to the instance, with its signal', async () => {
+	const fake = fakeInstance()
+	const { signal } = new AbortController()
+	await runAction(actionDefinitions(fake), ActionId.ToggleGenerator, {}, signal)
+	expect(fake.toggleGenerator.mock.calls).toEqual([[signal]])
+	expect(fake.send).not.toHaveBeenCalled()
+})
+
+describe('adjusting the generator level', () => {
+	it('passes the step and signal to the instance', async () => {
+		const fake = fakeInstance()
+		const { signal } = new AbortController()
+		await runAction(actionDefinitions(fake), ActionId.AdjustGeneratorLevel, { step: -1 }, signal)
+		expect(fake.adjustGeneratorLevel.mock.calls).toEqual([[-1, signal]])
+		expect(fake.send).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		[-12, 1, -11],
+		[-12, -1, -13],
+		[-0.5, 1, 0],
+		[-98.5, -1, -99],
+		[-6.2, 1, -5.2],
+	])('takes %d dB a step of %d to %d dB', (level, step, expected) => {
+		expect(adjustedGeneratorLevel(level, step)).toBe(expected)
 	})
 })
 

@@ -43,6 +43,8 @@ export enum ActionId {
 	StartGenerator = 'startGenerator',
 	StopGenerator = 'stopGenerator',
 	SetGeneratorLevel = 'setGeneratorLevel',
+	AdjustGeneratorLevel = 'adjustGeneratorLevel',
+	ToggleGenerator = 'toggleGenerator',
 	StartTrackingAll = 'startTrackingAll',
 	StopTrackingAll = 'stopTrackingAll',
 	ZoomX = 'zoomX',
@@ -80,6 +82,8 @@ export type ActionSchema = {
 	[ActionId.StartGenerator]: NoOptions
 	[ActionId.StopGenerator]: NoOptions
 	[ActionId.SetGeneratorLevel]: { options: { level: number } }
+	[ActionId.AdjustGeneratorLevel]: { options: { step: number } }
+	[ActionId.ToggleGenerator]: NoOptions
 	[ActionId.StartTrackingAll]: NoOptions
 	[ActionId.StopTrackingAll]: NoOptions
 	[ActionId.ZoomX]: { options: { selectedDirection: ZoomDirection } }
@@ -109,8 +113,14 @@ export type ActionSchema = {
 }
 
 /** The signal generator's level range, in dB FS */
-export const GENERATOR_LEVEL_MIN = -200
+export const GENERATOR_LEVEL_MIN = -99
 export const GENERATOR_LEVEL_MAX = 0
+
+/** The generator's level after a step, kept in range and to a tenth of a dB so repeated steps don't drift */
+export function adjustedGeneratorLevel(level: number, step: number): number {
+	const adjusted = Math.round((level + step) * 10) / 10
+	return Math.min(GENERATOR_LEVEL_MAX, Math.max(GENERATOR_LEVEL_MIN, adjusted))
+}
 
 const Z_ORDER_KEYPRESSES: Record<ZOrderDirection, string> = {
 	forward: 'Z',
@@ -209,6 +219,29 @@ export function UpdateActions(self: SmaartInstance): void {
 					generatorLevelRequest(numberValue(options.level, GENERATOR_LEVEL_MIN, GENERATOR_LEVEL_MAX, 'Level')),
 					signal,
 				),
+		},
+		[ActionId.ToggleGenerator]: {
+			name: 'Toggle signal generator',
+			description: 'Reads whether the generator is running from Smaart, and starts or stops it',
+			options: [],
+			callback: async (_action, { signal }) => self.toggleGenerator(signal),
+		},
+		[ActionId.AdjustGeneratorLevel]: {
+			name: 'Adjust Generator Level',
+			description: "Reads the generator's level from Smaart and changes it by the step",
+			options: [
+				{
+					type: 'number',
+					label: 'Step (dB)',
+					id: 'step',
+					min: GENERATOR_LEVEL_MIN,
+					max: -GENERATOR_LEVEL_MIN,
+					default: 1,
+					tooltip: 'Negative to lower the level',
+				},
+			],
+			callback: async ({ options }, { signal }) =>
+				self.adjustGeneratorLevel(numberValue(options.step, GENERATOR_LEVEL_MIN, -GENERATOR_LEVEL_MIN, 'Step'), signal),
 		},
 		[ActionId.StartTrackingAll]: requestAction(self, 'Start delay tracking for current tab', () =>
 			trackingStateRequest(true),
