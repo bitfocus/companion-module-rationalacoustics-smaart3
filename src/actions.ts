@@ -113,7 +113,7 @@ export type ActionSchema = {
 }
 
 /** The signal generator's level range, in dB FS */
-export const GENERATOR_LEVEL_MIN = -200
+export const GENERATOR_LEVEL_MIN = -99
 export const GENERATOR_LEVEL_MAX = 0
 
 /** The generator's level after a step, kept in range and to a tenth of a dB so repeated steps don't drift */

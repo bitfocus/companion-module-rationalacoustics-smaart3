@@ -130,7 +130,7 @@ describe('adjusting the generator level', () => {
 		[-12, 1, -11],
 		[-12, -1, -13],
 		[-0.5, 1, 0],
-		[-199.5, -1, -200],
+		[-98.5, -1, -99],
 		[-6.2, 1, -5.2],
 	])('takes %d dB a step of %d to %d dB', (level, step, expected) => {
 		expect(adjustedGeneratorLevel(level, step)).toBe(expected)
