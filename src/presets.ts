@@ -99,7 +99,7 @@ export function UpdatePresets(self: SmaartInstance): void {
 			name: 'Toggle signal generator',
 			keywords: ['generator', 'toggle', 'noise'],
 			style: { text: `GEN OFF\\n${level}`, size: 'auto', color: WHITE, bgcolor: combineRgb(0, 0, 0) },
-			steps: [{ down: [{ actionId: ActionId.ToggleGenerator, options: {} }], up: [] }],
+			steps: [{ down: [{ actionId: ActionId.SignalGenerator, options: { state: 'toggle' } }], up: [] }],
 			feedbacks: [
 				{
 					feedbackId: FeedbackId.GeneratorActive,
@@ -115,7 +115,7 @@ export function UpdatePresets(self: SmaartInstance): void {
 			`Generator level ${text} dB`,
 			`GEN\\n${text} dB`,
 			COLORS.generatorLevel,
-			{ actionId: ActionId.AdjustGeneratorLevel, options: { step } },
+			{ actionId: ActionId.SetGeneratorLevel, options: { level: step, relative: true } },
 		)
 	}
 	section('generator', 'Signal Generator', generator)

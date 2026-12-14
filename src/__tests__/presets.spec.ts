@@ -25,7 +25,8 @@ describe('presets', () => {
 		const { presets } = presetDefinitions()
 		const toggle = presets.toggleGenerator
 		if (toggle?.type !== 'simple') throw new Error('Expected a simple preset')
-		expect(toggle.steps.map((step) => step.down.map((action) => action.actionId))).toEqual([['toggleGenerator']])
+		expect(toggle.steps.map((step) => step.down.map((action) => action.actionId))).toEqual([['signalGenerator']])
+		expect(toggle.steps[0].down[0]).toMatchObject({ options: { state: 'toggle' } })
 		expect(toggle.feedbacks).toEqual([expect.objectContaining({ feedbackId: 'generatorActive' })])
 	})
 

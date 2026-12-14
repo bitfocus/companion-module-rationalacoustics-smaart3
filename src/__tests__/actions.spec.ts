@@ -18,11 +18,19 @@ const REQUESTS: [ActionId, CompanionOptionValues, SmaartRequest][] = [
 		{ tabName: 'RTA' },
 		{ action: 'set', target: { tabName: 'RTA', measurementName: 'allMeasurements' }, properties: [{ active: true }] },
 	],
-	[ActionId.StartGenerator, {}, { action: 'set', target: 'signalGenerator', properties: [{ active: true }] }],
-	[ActionId.StopGenerator, {}, { action: 'set', target: 'signalGenerator', properties: [{ active: false }] }],
+	[
+		ActionId.SignalGenerator,
+		{ state: 'start' },
+		{ action: 'set', target: 'signalGenerator', properties: [{ active: true }] },
+	],
+	[
+		ActionId.SignalGenerator,
+		{ state: 'stop' },
+		{ action: 'set', target: 'signalGenerator', properties: [{ active: false }] },
+	],
 	[
 		ActionId.SetGeneratorLevel,
-		{ level: -12.5 },
+		{ level: -12.5, relative: false },
 		{ action: 'set', target: 'signalGenerator', properties: [{ gain: -12.5 }] },
 	],
 	[
@@ -95,10 +103,7 @@ describe('requests', () => {
 	})
 
 	it('covers every action', () => {
-		// These read the generator from Smaart first, so they are covered below and in main.spec
-		const reading: ActionId[] = [ActionId.AdjustGeneratorLevel, ActionId.ToggleGenerator]
-		const sending = Object.values(ActionId).filter((id) => !reading.includes(id))
-		expect(new Set(REQUESTS.map(([actionId]) => actionId))).toEqual(new Set(sending))
+		expect(new Set(REQUESTS.map(([actionId]) => actionId))).toEqual(new Set(Object.values(ActionId)))
 	})
 
 	it("passes the action's signal on, so a request the user no longer wants is dropped", async () => {
@@ -112,7 +117,7 @@ describe('requests', () => {
 it('passes the toggle on to the instance, with its signal', async () => {
 	const fake = fakeInstance()
 	const { signal } = new AbortController()
-	await runAction(actionDefinitions(fake), ActionId.ToggleGenerator, {}, signal)
+	await runAction(actionDefinitions(fake), ActionId.SignalGenerator, { state: 'toggle' }, signal)
 	expect(fake.toggleGenerator.mock.calls).toEqual([[signal]])
 	expect(fake.send).not.toHaveBeenCalled()
 })
@@ -121,7 +126,7 @@ describe('adjusting the generator level', () => {
 	it('passes the step and signal to the instance', async () => {
 		const fake = fakeInstance()
 		const { signal } = new AbortController()
-		await runAction(actionDefinitions(fake), ActionId.AdjustGeneratorLevel, { step: -1 }, signal)
+		await runAction(actionDefinitions(fake), ActionId.SetGeneratorLevel, { level: -1, relative: true }, signal)
 		expect(fake.adjustGeneratorLevel.mock.calls).toEqual([[-1, signal]])
 		expect(fake.send).not.toHaveBeenCalled()
 	})
@@ -200,6 +205,17 @@ describe('values Companion passes on unchecked', () => {
 		const fake = fakeInstance()
 		await runAction(actionDefinitions(fake), ActionId.SelectTabByName, { tabName: 12 })
 		expect(fake.send.mock.calls[0][0]).toEqual({ action: 'set', target: 'tabs', properties: [{ activeTab: '12' }] })
+	})
+
+	it('takes the generator level in whole dB', () => {
+		const level = (actionDefinitions(fakeInstance())[ActionId.SetGeneratorLevel] || undefined)?.options[0]
+		expect(level).toMatchObject({ id: 'level', type: 'number', asInteger: true })
+	})
+
+	it('clamps a relative step to what can move the level across its range', async () => {
+		const fake = fakeInstance()
+		await runAction(actionDefinitions(fake), ActionId.SetGeneratorLevel, { level: 500, relative: true })
+		expect(fake.adjustGeneratorLevel.mock.calls[0][0]).toBe(-GENERATOR_LEVEL_MIN)
 	})
 
 	it('clamps the generator level to its range', async () => {
