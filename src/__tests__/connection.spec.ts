@@ -6,7 +6,12 @@ import { keypressRequest } from '../requests.js'
 import { FakeSmaart } from './fakeSmaart.js'
 
 /** No keepalives unless a test asks for them, so they don't land among the requests it checks */
-const TIMING: ConnectionTiming = { messageInterval: 1, keepAliveInterval: 60_000, reconnectInterval: 40 }
+const TIMING: ConnectionTiming = {
+	messageInterval: 1,
+	keepAliveInterval: 60_000,
+	reconnectInterval: 40,
+	replyTimeout: 200,
+}
 
 const LOGIN = { sequenceNumber: 1, action: 'get' }
 

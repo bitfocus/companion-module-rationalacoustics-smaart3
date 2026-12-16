@@ -9,6 +9,12 @@ const ResponseSchema = z.object({
 	authenticationRequired: z.boolean().optional().catch(undefined),
 })
 
+/** The response to {@link generatorStatusRequest}. Only the gain is needed */
+export const GeneratorStatusSchema = z.object({
+	gain: z.number(),
+	active: z.boolean().optional().catch(undefined),
+})
+
 /** A message from the API. Parsed once a second for as long as the connection is open, so it is compiled */
 export const SmaartMessageSchema = z.compile(
 	z.object({

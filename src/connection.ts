@@ -19,12 +19,15 @@ export interface ConnectionTiming {
 	keepAliveInterval: number
 	/** How long after the connection closes it is reopened */
 	reconnectInterval: number
+	/** How long {@link SmaartConnection.request} waits for Smaart's reply */
+	replyTimeout: number
 }
 
 export const DEFAULT_TIMING: ConnectionTiming = {
 	messageInterval: 10,
 	keepAliveInterval: 1000,
 	reconnectInterval: 10_000,
+	replyTimeout: 2000,
 }
 
 /** Sequence numbers count up to this, then start again */
@@ -38,6 +41,12 @@ export interface ConnectionOptions {
 	log: (level: LogLevel, message: string) => void
 	/** Defaults to {@link DEFAULT_TIMING}. Tests shorten it */
 	timing?: Partial<ConnectionTiming>
+}
+
+interface PendingReply {
+	resolve: (response: unknown) => void
+	reject: (err: Error) => void
+	timer: NodeJS.Timeout
 }
 
 export interface ConnectionEvents {
@@ -87,6 +96,8 @@ export class SmaartConnection extends EventEmitter<ConnectionEvents> {
 	/** The last one given out. {@link LOGIN_SEQUENCE_NUMBER} is kept for the login request, so its reply can be told */
 	#sequenceNumber = LOGIN_SEQUENCE_NUMBER + 1
 	#lastStatus: { status: InstanceStatus; message: string | null } | undefined
+	/** Requests waiting for their reply, by sequence number */
+	readonly #pending = new Map<number, PendingReply>()
 	#destroyed = false
 
 	constructor(options: ConnectionOptions) {
@@ -132,6 +143,7 @@ export class SmaartConnection extends EventEmitter<ConnectionEvents> {
 		this.#controller.abort()
 		this.#queue.clear()
 		this.#closeSocket()
+		this.#rejectPending('Connection destroyed')
 	}
 
 	/**
@@ -160,6 +172,44 @@ export class SmaartConnection extends EventEmitter<ConnectionEvents> {
 			},
 			{ signal: combined },
 		)
+	}
+
+	/**
+	 * Queues a request for Smaart and waits for its reply
+	 * @returns the reply's response, as Smaart sent it
+	 * @throws as {@link send} does, or if Smaart replies with an error, or doesn't reply in time
+	 */
+	async request(request: SmaartRequest, signal?: AbortSignal): Promise<unknown> {
+		const sequenceNumber = this.#nextSequenceNumber()
+		const reply = new Promise<unknown>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.#pending.delete(sequenceNumber)
+				reject(new Error('No reply from Smaart'))
+			}, this.#timing.replyTimeout)
+			this.#pending.set(sequenceNumber, { resolve, reject, timer })
+		})
+		// Handled here so a reply rejected while the request is still queued is not reported as unhandled
+		reply.catch(() => {})
+		try {
+			await this.send({ ...request, sequenceNumber }, signal)
+		} catch (err) {
+			this.#settle(sequenceNumber)
+			throw err
+		}
+		return reply
+	}
+
+	/** Removes a pending reply, returning it */
+	#settle(sequenceNumber: number): PendingReply | undefined {
+		const pending = this.#pending.get(sequenceNumber)
+		if (pending === undefined) return undefined
+		clearTimeout(pending.timer)
+		this.#pending.delete(sequenceNumber)
+		return pending
+	}
+
+	#rejectPending(message: string): void {
+		for (const sequenceNumber of [...this.#pending.keys()]) this.#settle(sequenceNumber)?.reject(new Error(message))
 	}
 
 	/** Queues a request the connection sends of its own accord, logging rather than throwing if it can't be */
@@ -211,6 +261,7 @@ export class SmaartConnection extends EventEmitter<ConnectionEvents> {
 	#onClose(event: CloseEvent): void {
 		this.#socket = undefined
 		this.#stopKeepAlive()
+		this.#rejectPending('Disconnected from Smaart')
 		this.#status(InstanceStatus.ConnectionFailure, 'Disconnected from Smaart')
 		this.#options.log('warn', `Socket Closed ${event.code} ${event.reason}`)
 		this.#scheduleReconnect()
@@ -243,7 +294,7 @@ export class SmaartConnection extends EventEmitter<ConnectionEvents> {
 			this.#parsingError(parsed.error.message)
 			return
 		}
-		this.#onReply(parsed.data)
+		this.#onReply(parsed.data, json)
 	}
 
 	#parsingError(detail: string): void {
@@ -251,13 +302,17 @@ export class SmaartConnection extends EventEmitter<ConnectionEvents> {
 		this.#options.log('warn', `Parsing Error. ${detail}`)
 	}
 
-	#onReply({ sequenceNumber, response }: SmaartMessage): void {
+	/** @param json the whole message, as the schema strips what the connection doesn't read itself */
+	#onReply({ sequenceNumber, response }: SmaartMessage, json: unknown): void {
+		const pending = sequenceNumber === undefined ? undefined : this.#settle(sequenceNumber)
 		if (response?.error !== undefined) {
 			const error = SMAART_ERRORS[response.error] ?? unknownSmaartError(response.error)
 			this.#options.log(error.logLevel, error.description)
 			this.#status(error.status, error.statusDescription)
+			pending?.reject(new Error(error.description))
 			return
 		}
+		pending?.resolve((json as { response?: unknown }).response)
 		this.#status(InstanceStatus.Ok, null)
 		if (sequenceNumber === LOGIN_SEQUENCE_NUMBER && response?.authenticationRequired === true) {
 			this.#options.log('info', 'Authenticating')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CompanionOptionValues, SomeCompanionActionInputField } from '@companion-module/base'
-import { ActionId, GENERATOR_LEVEL_MAX, GENERATOR_LEVEL_MIN } from '../actions.js'
+import { ActionId, adjustedGeneratorLevel, GENERATOR_LEVEL_MAX, GENERATOR_LEVEL_MIN } from '../actions.js'
 import type { SmaartRequest } from '../requests.js'
 import { actionDefinitions, fakeInstance, runAction } from './fixtures.js'
 
@@ -18,11 +18,19 @@ const REQUESTS: [ActionId, CompanionOptionValues, SmaartRequest][] = [
 		{ tabName: 'RTA' },
 		{ action: 'set', target: { tabName: 'RTA', measurementName: 'allMeasurements' }, properties: [{ active: true }] },
 	],
-	[ActionId.StartGenerator, {}, { action: 'set', target: 'signalGenerator', properties: [{ active: true }] }],
-	[ActionId.StopGenerator, {}, { action: 'set', target: 'signalGenerator', properties: [{ active: false }] }],
+	[
+		ActionId.SignalGenerator,
+		{ state: 'start' },
+		{ action: 'set', target: 'signalGenerator', properties: [{ active: true }] },
+	],
+	[
+		ActionId.SignalGenerator,
+		{ state: 'stop' },
+		{ action: 'set', target: 'signalGenerator', properties: [{ active: false }] },
+	],
 	[
 		ActionId.SetGeneratorLevel,
-		{ level: -12.5 },
+		{ level: -12.5, relative: false },
 		{ action: 'set', target: 'signalGenerator', properties: [{ gain: -12.5 }] },
 	],
 	[
@@ -106,6 +114,34 @@ describe('requests', () => {
 	})
 })
 
+it('passes the toggle on to the instance, with its signal', async () => {
+	const fake = fakeInstance()
+	const { signal } = new AbortController()
+	await runAction(actionDefinitions(fake), ActionId.SignalGenerator, { state: 'toggle' }, signal)
+	expect(fake.toggleGenerator.mock.calls).toEqual([[signal]])
+	expect(fake.send).not.toHaveBeenCalled()
+})
+
+describe('adjusting the generator level', () => {
+	it('passes the step and signal to the instance', async () => {
+		const fake = fakeInstance()
+		const { signal } = new AbortController()
+		await runAction(actionDefinitions(fake), ActionId.SetGeneratorLevel, { level: -1, relative: true }, signal)
+		expect(fake.adjustGeneratorLevel.mock.calls).toEqual([[-1, signal]])
+		expect(fake.send).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		[-12, 1, -11],
+		[-12, -1, -13],
+		[-0.5, 1, 0],
+		[-98.5, -1, -99],
+		[-6.2, 1, -5.2],
+	])('takes %d dB a step of %d to %d dB', (level, step, expected) => {
+		expect(adjustedGeneratorLevel(level, step)).toBe(expected)
+	})
+})
+
 describe('options', () => {
 	it('gives every dropdown a default that is one of its choices', () => {
 		for (const [actionId, field] of allFields()) {
@@ -169,6 +205,17 @@ describe('values Companion passes on unchecked', () => {
 		const fake = fakeInstance()
 		await runAction(actionDefinitions(fake), ActionId.SelectTabByName, { tabName: 12 })
 		expect(fake.send.mock.calls[0][0]).toEqual({ action: 'set', target: 'tabs', properties: [{ activeTab: '12' }] })
+	})
+
+	it('takes the generator level in whole dB', () => {
+		const level = (actionDefinitions(fakeInstance())[ActionId.SetGeneratorLevel] || undefined)?.options[0]
+		expect(level).toMatchObject({ id: 'level', type: 'number', asInteger: true })
+	})
+
+	it('clamps a relative step to what can move the level across its range', async () => {
+		const fake = fakeInstance()
+		await runAction(actionDefinitions(fake), ActionId.SetGeneratorLevel, { level: 500, relative: true })
+		expect(fake.adjustGeneratorLevel.mock.calls[0][0]).toBe(-GENERATOR_LEVEL_MIN)
 	})
 
 	it('clamps the generator level to its range', async () => {
