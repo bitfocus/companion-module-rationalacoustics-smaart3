@@ -8,6 +8,14 @@ import type { DropdownChoice } from '@companion-module/base'
 type Choices = readonly DropdownChoice<string>[]
 type ChoiceId<T extends Choices> = T[number]['id']
 
+/** What the generator action does. Toggle reads whether the generator runs from Smaart first */
+export const GENERATOR_STATES = [
+	{ id: 'start', label: 'Start' },
+	{ id: 'stop', label: 'Stop' },
+	{ id: 'toggle', label: 'Toggle' },
+] as const satisfies Choices
+export type GeneratorState = ChoiceId<typeof GENERATOR_STATES>
+
 export const ZOOM_DIRECTIONS = [
 	{ id: '+', label: 'In' },
 	{ id: '-', label: 'Out' },

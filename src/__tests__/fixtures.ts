@@ -11,6 +11,8 @@ import { UpdateActions, type ActionId, type ActionSchema } from '../actions.js'
 function createMocks() {
 	return {
 		send: vi.fn<SmaartInstance['send']>(async () => {}),
+		adjustGeneratorLevel: vi.fn<SmaartInstance['adjustGeneratorLevel']>(async () => {}),
+		toggleGenerator: vi.fn<SmaartInstance['toggleGenerator']>(async () => {}),
 		setActionDefinitions: vi.fn<(defs: CompanionActionDefinitions<ActionSchema>) => void>(),
 	}
 }

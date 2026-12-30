@@ -46,6 +46,11 @@ export function generatorStateRequest(active: boolean): SmaartRequest {
 	return { action: 'set', target: 'signalGenerator', properties: [{ active }] }
 }
 
+/** The reply's response holds the generator's settings, its gain among them */
+export function generatorStatusRequest(): SmaartRequest {
+	return { action: 'get', target: 'signalGenerator' }
+}
+
 /** @param gain in dB FS */
 export function generatorLevelRequest(gain: number): SmaartRequest {
 	return { action: 'set', target: 'signalGenerator', properties: [{ gain }] }

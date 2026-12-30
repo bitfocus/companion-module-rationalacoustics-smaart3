@@ -3,6 +3,7 @@ import type SmaartInstance from './main.js'
 import {
 	ARROW_DIRECTIONS,
 	BARS,
+	GENERATOR_STATES,
 	LOCKED_CURSOR_DIRECTIONS,
 	TRACE_OFFSET_DIRECTIONS,
 	VIEW_PRESETS,
@@ -11,6 +12,7 @@ import {
 	ZOOM_PRESETS,
 	type ArrowDirection,
 	type Bar,
+	type GeneratorState,
 	type LockedCursorDirection,
 	type TraceOffsetDirection,
 	type ViewPreset,
@@ -40,8 +42,8 @@ export enum ActionId {
 	ResetAverages = 'resetAvg',
 	SelectTabByName = 'selectTabByName',
 	StartAllMeasurements = 'startAllMeasurements',
-	StartGenerator = 'startGenerator',
-	StopGenerator = 'stopGenerator',
+	/** Replaces startGenerator and stopGenerator, which UpgradeScripts[1] converts */
+	SignalGenerator = 'signalGenerator',
 	SetGeneratorLevel = 'setGeneratorLevel',
 	StartTrackingAll = 'startTrackingAll',
 	StopTrackingAll = 'stopTrackingAll',
@@ -77,9 +79,8 @@ export type ActionSchema = {
 	[ActionId.ResetAverages]: NoOptions
 	[ActionId.SelectTabByName]: { options: { tabName: string } }
 	[ActionId.StartAllMeasurements]: { options: { tabName: string } }
-	[ActionId.StartGenerator]: NoOptions
-	[ActionId.StopGenerator]: NoOptions
-	[ActionId.SetGeneratorLevel]: { options: { level: number } }
+	[ActionId.SignalGenerator]: { options: { state: GeneratorState } }
+	[ActionId.SetGeneratorLevel]: { options: { level: number; relative: boolean } }
 	[ActionId.StartTrackingAll]: NoOptions
 	[ActionId.StopTrackingAll]: NoOptions
 	[ActionId.ZoomX]: { options: { selectedDirection: ZoomDirection } }
@@ -109,8 +110,14 @@ export type ActionSchema = {
 }
 
 /** The signal generator's level range, in dB FS */
-export const GENERATOR_LEVEL_MIN = -200
+export const GENERATOR_LEVEL_MIN = -99
 export const GENERATOR_LEVEL_MAX = 0
+
+/** The generator's level after a step, kept in range and to a tenth of a dB so repeated steps don't drift */
+export function adjustedGeneratorLevel(level: number, step: number): number {
+	const adjusted = Math.round((level + step) * 10) / 10
+	return Math.min(GENERATOR_LEVEL_MAX, Math.max(GENERATOR_LEVEL_MIN, adjusted))
+}
 
 const Z_ORDER_KEYPRESSES: Record<ZOrderDirection, string> = {
 	forward: 'Z',
@@ -190,8 +197,25 @@ export function UpdateActions(self: SmaartInstance): void {
 			callback: async ({ options }, { signal }) =>
 				self.send(startAllMeasurementsRequest(textValue(options.tabName, 'Tab Name')), signal),
 		},
-		[ActionId.StartGenerator]: requestAction(self, 'Start signal generator', () => generatorStateRequest(true)),
-		[ActionId.StopGenerator]: requestAction(self, 'Stop signal generator', () => generatorStateRequest(false)),
+		[ActionId.SignalGenerator]: {
+			name: 'Signal Generator',
+			options: [
+				{
+					type: 'dropdown',
+					label: 'State',
+					id: 'state',
+					choices: [...GENERATOR_STATES],
+					default: 'toggle',
+					tooltip: 'Toggle reads whether the generator is running from Smaart, then starts or stops it',
+					expressionDescription: choicesExpressionDescription(GENERATOR_STATES),
+				},
+			],
+			callback: async ({ options }, { signal }) => {
+				const state = choiceValue(GENERATOR_STATES, options.state, 'State')
+				if (state === 'toggle') return self.toggleGenerator(signal)
+				return self.send(generatorStateRequest(state === 'start'), signal)
+			},
+		},
 		[ActionId.SetGeneratorLevel]: {
 			name: 'Set Generator Level',
 			options: [
@@ -200,15 +224,27 @@ export function UpdateActions(self: SmaartInstance): void {
 					label: 'Level (dB FS)',
 					id: 'level',
 					min: GENERATOR_LEVEL_MIN,
-					max: GENERATOR_LEVEL_MAX,
+					max: -GENERATOR_LEVEL_MIN,
 					default: 0,
+					asInteger: true,
+					tooltip: `${GENERATOR_LEVEL_MIN} to ${GENERATOR_LEVEL_MAX}, or the change in dB when relative`,
+				},
+				{
+					type: 'checkbox',
+					label: 'Relative',
+					id: 'relative',
+					default: false,
+					tooltip: "Adds the level to the generator's current level, read from Smaart",
 				},
 			],
-			callback: async ({ options }, { signal }) =>
-				self.send(
-					generatorLevelRequest(numberValue(options.level, GENERATOR_LEVEL_MIN, GENERATOR_LEVEL_MAX, 'Level')),
-					signal,
-				),
+			callback: async ({ options }, { signal }) => {
+				if (options.relative === true) {
+					const step = numberValue(options.level, GENERATOR_LEVEL_MIN, -GENERATOR_LEVEL_MIN, 'Level')
+					return self.adjustGeneratorLevel(step, signal)
+				}
+				const level = numberValue(options.level, GENERATOR_LEVEL_MIN, GENERATOR_LEVEL_MAX, 'Level')
+				return self.send(generatorLevelRequest(level), signal)
+			},
 		},
 		[ActionId.StartTrackingAll]: requestAction(self, 'Start delay tracking for current tab', () =>
 			trackingStateRequest(true),

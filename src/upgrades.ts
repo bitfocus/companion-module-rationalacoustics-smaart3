@@ -1,10 +1,17 @@
 import type {
+	CompanionMigrationAction,
 	CompanionStaticUpgradeProps,
 	CompanionStaticUpgradeResult,
 	CompanionStaticUpgradeScript,
 	CompanionUpgradeContext,
 } from '@companion-module/base'
 import type { ModuleConfig, ModuleSecrets } from './config.js'
+
+/** The actions UpgradeScripts[1] combines, and the state each becomes */
+const GENERATOR_ACTION_STATES: Readonly<Record<string, string | undefined>> = {
+	startGenerator: 'start',
+	stopGenerator: 'stop',
+}
 
 /** A config as saved before UpgradeScripts[0]: the port a string, and the password still in it */
 type ConfigBeforeApi2 = Omit<ModuleConfig, 'port'> & { port?: unknown; password?: unknown }
@@ -44,5 +51,21 @@ export const UpgradeScripts: CompanionStaticUpgradeScript<ModuleConfig, ModuleSe
 			result.updatedSecrets = { ...props.secrets, password: typeof password === 'string' ? password : '' }
 		}
 		return result
+	},
+
+	// 1: Start Signal Generator and Stop Signal Generator became one action, Signal Generator, with a state to pick
+	function combineGeneratorActions(
+		_context: CompanionUpgradeContext<ModuleConfig>,
+		props: CompanionStaticUpgradeProps<ModuleConfig, ModuleSecrets>,
+	): CompanionStaticUpgradeResult<ModuleConfig, ModuleSecrets> {
+		const updatedActions: CompanionMigrationAction[] = []
+		for (const action of props.actions) {
+			const state = GENERATOR_ACTION_STATES[action.actionId]
+			if (state === undefined) continue
+			action.actionId = 'signalGenerator'
+			action.options = { ...action.options, state: { value: state, isExpression: false } }
+			updatedActions.push(action)
+		}
+		return { updatedConfig: null, updatedSecrets: null, updatedActions, updatedFeedbacks: [] }
 	},
 ]

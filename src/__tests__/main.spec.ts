@@ -5,10 +5,15 @@ import SmaartInstance from '../main.js'
 import type { ModuleConfig, ModuleSecrets } from '../config.js'
 import type { ConnectionTiming } from '../connection.js'
 import { keypressRequest } from '../requests.js'
-import { FakeSmaart } from './fakeSmaart.js'
+import { defaultResponder, FakeSmaart } from './fakeSmaart.js'
 import { createContext } from './hostContext.js'
 
-const TIMING: ConnectionTiming = { messageInterval: 1, keepAliveInterval: 60_000, reconnectInterval: 40 }
+const TIMING: ConnectionTiming = {
+	messageInterval: 1,
+	keepAliveInterval: 60_000,
+	reconnectInterval: 40,
+	replyTimeout: 200,
+}
 
 const LOGIN = { sequenceNumber: 1, action: 'get' }
 
@@ -28,6 +33,7 @@ function createInstance() {
 	const context = createContext()
 	const instance = new SmaartInstance(context)
 	instance.timing = TIMING
+	instance.generatorPollInterval = 60_000
 	const log = vi.spyOn(instance, 'log').mockImplementation(() => {})
 	instances.push(instance)
 	return { instance, context, log }
@@ -110,6 +116,117 @@ describe('changing the config', () => {
 			await instance.destroy()
 			await other.close()
 		}
+	})
+})
+
+describe('adjusting the generator level', () => {
+	/** Answers a read of the generator with its gain, and keeps the gain each set asks for */
+	function generatorAt(gain: number, active = true) {
+		const state = { gain, active }
+		fake.respond = (request, smaart) => {
+			if (request.action === 'get' && request.target === 'signalGenerator') {
+				return {
+					sequenceNumber: request.sequenceNumber,
+					response: { active: state.active, gain: state.gain, type: 'Pink' },
+				}
+			}
+			const set = request.properties?.[0] as { gain?: number; active?: boolean } | undefined
+			if (set?.gain !== undefined) state.gain = set.gain
+			if (set?.active !== undefined) state.active = set.active
+			return defaultResponder(request, smaart)
+		}
+		return state
+	}
+
+	it('reads the level, then sets it a step from there', async () => {
+		const state = generatorAt(-12)
+		const { instance } = await started()
+		await instance.adjustGeneratorLevel(1)
+		await vi.waitFor(() => expect(state.gain).toBe(-11))
+		expect(fake.requests[0].slice(1).map(({ action, target, properties }) => ({ action, target, properties }))).toEqual(
+			[
+				{ action: 'get', target: 'signalGenerator', properties: undefined },
+				{ action: 'set', target: 'signalGenerator', properties: [{ gain: -11 }] },
+			],
+		)
+	})
+
+	it('counts every press when pressed quickly', async () => {
+		const state = generatorAt(-12)
+		const { instance } = await started()
+		await Promise.all([
+			instance.adjustGeneratorLevel(-1),
+			instance.adjustGeneratorLevel(-1),
+			instance.adjustGeneratorLevel(-1),
+		])
+		await vi.waitFor(() => expect(state.gain).toBe(-15))
+	})
+
+	it('sets nothing when Smaart does not reply with the level', async () => {
+		fake.respond = (request, smaart) =>
+			request.target === 'signalGenerator'
+				? { sequenceNumber: request.sequenceNumber, response: {} }
+				: defaultResponder(request, smaart)
+		const { instance } = await started()
+		await expect(instance.adjustGeneratorLevel(1)).rejects.toThrow("Smaart's reply has no generator level")
+		expect(fake.requests[0].filter((request) => request.action === 'set')).toEqual([])
+	})
+
+	it('fails when Smaart does not reply in time', async () => {
+		fake.respond = (request, smaart) =>
+			request.target === 'signalGenerator' ? undefined : defaultResponder(request, smaart)
+		const { instance } = await started()
+		await expect(instance.adjustGeneratorLevel(1)).rejects.toThrow('No reply from Smaart')
+	})
+
+	it('publishes the new level once set', async () => {
+		generatorAt(-12)
+		const { instance, context } = await started()
+		await instance.adjustGeneratorLevel(-1)
+		expect(context.setVariableValues).toHaveBeenLastCalledWith({ generator_level: -13, generator_active: true })
+	})
+
+	it("polls the generator's state into its variables, and clears them once disconnected", async () => {
+		generatorAt(-20)
+		const { instance, context } = createInstance()
+		instance.generatorPollInterval = 20
+		await instance.init(config(), false, undefined)
+		await vi.waitFor(() =>
+			expect(context.setVariableValues).toHaveBeenCalledWith({ generator_level: -20, generator_active: true }),
+		)
+		await instance.destroy()
+		expect(context.setVariableValues).toHaveBeenLastCalledWith({
+			generator_level: undefined,
+			generator_active: undefined,
+		})
+	})
+
+	it('fails when not connected', async () => {
+		const { instance } = createInstance()
+		await instance.init(config({ host: '' }), false, undefined)
+		await expect(instance.adjustGeneratorLevel(1)).rejects.toThrow('Not connected to Smaart')
+		await expect(instance.toggleGenerator()).rejects.toThrow('Not connected to Smaart')
+	})
+
+	it.each([true, false])('toggles the generator from its state in Smaart, running: %s', async (active) => {
+		const state = generatorAt(-12, active)
+		const { instance, context } = await started()
+		await instance.toggleGenerator()
+		await vi.waitFor(() => expect(state.active).toBe(!active))
+		expect(instance.generatorActive).toBe(!active)
+		expect(context.checkFeedbacks).toHaveBeenLastCalledWith(['generatorActive'])
+	})
+
+	it('follows the generator started in Smaart, for the feedback', async () => {
+		const state = generatorAt(-12, false)
+		const { instance, context } = createInstance()
+		instance.generatorPollInterval = 20
+		await instance.init(config(), false, undefined)
+		await vi.waitFor(() => expect(instance.generatorActive).toBe(false))
+		context.checkFeedbacks.mockClear()
+		state.active = true
+		await vi.waitFor(() => expect(instance.generatorActive).toBe(true))
+		expect(context.checkFeedbacks.mock.calls).toEqual([[['generatorActive']]])
 	})
 })
 
